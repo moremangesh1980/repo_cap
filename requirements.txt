@@ -1,0 +1,95 @@
+Overview :
+Swiggy handles millions of food orders a month, and a small share of them go wrong: the rider is late, an item is missing, a payment is debited but the order is not confirmed. Each of these turns into a care ticket, and many of them into refund requests. Care managers want to act before the customer complains: flag the orders most likely to end in a refund, route every incoming ticket to the right queue within seconds, and let a care assistant answer policy questions with the exact policy that applies, without inventing rules.
+You will build that system as one Python repository, the Swiggy Care Copilot. It is built in six connected Parts. Part A prepares the data and the repository; Part B turns it into a refund-risk model; Part C classifies ticket text; Part D lets the system retrieve and quote the right care policy; Part E wraps all of these into a tool-using agent with memory; Part F serves the finished system through an API and documents it honestly. Every later Part imports and uses the code, data and models produced by the earlier ones, so the repository is a single working system, not six exercises.
+
+
+Setup:
+All data in this brief is synthetic. It is produced by a generator script given below, so the numbers are repeatable. It imitates the structure of a food-delivery care operation; it is not Swiggy's real data, and no real customer information is used.
+
+
+How to reproduce (the ordered commands that regenerate every file):
+Following code is used to create the repository structure
+
+import os
+from pathlib import Path
+
+base = Path("repo12")
+
+files = [
+    "README.md",
+    "requirements.txt",
+    "app.py",
+    "data/raw/.gitkeep",
+    "data/processed/.gitkeep",
+    "notebooks/.gitkeep",
+    "src/__init__.py",
+    "src/generate_data.py",
+    "src/data.py",
+    "src/features.py",
+    "src/segments.py",
+    "src/train.py",
+    "src/predict.py",
+    "src/text.py",
+    "src/rag.py",
+    "src/llm.py",
+    "src/tools.py",
+    "src/memory.py",
+    "src/agent.py",
+    "models/model_registry.md",
+    "prompts/system_prompt.md",
+    "docs/data_audit.md",
+    "docs/eda_findings.md",
+    "docs/modelling_report.md",
+    "docs/text_report.md",
+    "docs/rag_report.md",
+    "docs/agent_report.md",
+    "docs/api_log.md",
+]
+
+for file_path in files:
+    full_path = base / file_path
+    full_path.parent.mkdir(parents=True, exist_ok=True)
+    full_path.touch(exist_ok=True)
+
+os.chdir(base)
+print("Created repository structure inside:", os.getcwd())
+
+
+Repository layout, Versions used
+<repo>/
+├── README.md
+├── requirements.txt
+├── app.py                          # Part F
+├── data/
+│   ├── raw/                        # orders.csv, tickets.csv, policies.md (never edited by hand)
+│   └── processed/                  # all derived files
+├── notebooks/                      # optional exploration, not graded
+├── src/
+│   ├── generate_data.py            # the script given below, unchanged
+│   ├── data.py                     # Part A
+│   ├── features.py                 # Part A
+│   ├── segments.py                 # Part B
+│   ├── train.py                    # Part B
+│   ├── predict.py                  # Parts B and F
+│   ├── text.py                     # Part C
+│   ├── rag.py                      # Part D
+│   ├── llm.py                      # Part D (mock LLM and prompt builder)
+│   ├── tools.py                    # Part E
+│   ├── memory.py                   # Part E
+│   └── agent.py                    # Part E
+├── models/                         # serialized models and models/model_registry.md
+├── prompts/
+│   └── system_prompt.md            # Part D
+└── docs/
+    ├── data_audit.md               # Part A
+    ├── eda_findings.md             # Part A
+    ├── modelling_report.md         # Part B
+    ├── text_report.md              # Part C
+    ├── rag_report.md               # Part D
+    ├── agent_report.md             # Part E
+    └── api_log.md                  # Part F
+Versions:
+os
+numpy
+pandas
+
