@@ -1,6 +1,6 @@
 from pathlib import Path
 import pandas as pd
-
+import numpy as np
 
 def read_orders(path: str | Path = "data/raw/orders.csv") -> pd.DataFrame:
     """Read raw orders CSV into a DataFrame."""
@@ -11,6 +11,107 @@ def read_tickets(path: str | Path = "data/raw/tickets.csv") -> pd.DataFrame:
     """Read raw tickets CSV into a DataFrame."""
     return pd.read_csv(path)
 
+def build_features(df: pd.DataFrame) -> pd.DataFrame:
+    """Build engineered features from cleaned orders data without scaling."""
+    features = df.copy()
+
+    # Ensure order_date is datetime (handles reading back from CSV)
+    order_dt = pd.to_datetime(features["order_date"])
+
+    # 1. Date-time features
+    features["order_month"] = order_dt.dt.month
+    features["order_dayofweek"] = order_dt.dt.dayofweek  # Monday=0, Sunday=6
+    features["is_weekend"] = features["order_dayofweek"].isin([5, 6])
+
+    # 2. Derived ratio & difference features
+    features["delay_min"] = (
+        features["actual_delivery_min"] - features["promised_eta_min"]
+    )
+    features["delay_ratio"] = features["delay_min"] / features["promised_eta_min"]
+    features["value_per_item"] = (
+        features["order_value_inr"] / features["items_count"]
+    )
+
+    # 3. Binned distance_band covering full range of delivery_distance_km
+    # Uses -np.inf and np.inf at ends so every row is guaranteed to land in a band
+    bin_edges = [-np.inf, 3.0, 7.0, 12.0, np.inf]
+    bin_labels = ["short", "medium", "long", "very_long"]
+    features["distance_band"] = pd.cut(
+        features["delivery_distance_km"],
+        bins=bin_edges,
+        labels=bin_labels,
+        right=True,
+    )
+
+    # 4. Explicit ordinal encoding preserving Basic < Silver < Gold
+    membership_map = {
+        "Basic": 0,
+        "Silver": 1,
+        "Gold": 2,
+    }
+    features["membership_level_code"] = features["membership_level"].map(
+        membership_map
+    )
+
+    # Drop raw columns that have been replaced by engineered encodings
+    features = features.drop(columns=["order_date", "membership_level"])
+
+    # 5. One-hot encode nominal columns (while retaining customer_id, order_id, refund_requested)
+    nominal_cols = ["city_tier", "cuisine_category", "payment_mode", "weather"]
+    features = pd.get_dummies(
+        features,
+        columns=nominal_cols,
+        drop_first=False,
+        dtype=int,
+    )
+
+    # 6. Validation checks
+    assert features["distance_band"].isna().sum() == 0, "Some rows did not land in a distance_band"
+    assert features["membership_level_code"].isna().sum() == 0, "Unmapped membership_level found"
+    for col in ["customer_id", "order_id", "refund_requested"]:
+        assert col in features.columns, f"Required column {col} missing"
+
+    return features
+
+
+def clean_orders(df: pd.DataFrame) -> pd.DataFrame:
+    """Clean raw orders data and return a 4,000-row validated DataFrame."""
+    cleaned = df.copy()
+
+    # 1. Remove exact duplicate rows, keeping the first occurrence
+    cleaned = cleaned.drop_duplicates(keep="first").reset_index(drop=True)
+
+    # 2. Convert order_date to datetime using an explicit format
+    cleaned["order_date"] = pd.to_datetime(
+        cleaned["order_date"], format="%d-%m-%Y"
+    )
+
+    # 3. Fill missing values with median (robust to skew and extreme values)
+    cleaned["restaurant_rating"] = cleaned["restaurant_rating"].fillna(
+        cleaned["restaurant_rating"].median()
+    )
+    cleaned["customer_age"] = cleaned["customer_age"].fillna(
+        cleaned["customer_age"].median()
+    )
+
+    # 4. Flag high-value order outliers using the IQR rule without deleting them
+    q1 = cleaned["order_value_inr"].quantile(0.25)
+    q3 = cleaned["order_value_inr"].quantile(0.75)
+    iqr = q3 - q1
+    lower_bound = q1 - 1.5 * iqr
+    upper_bound = q3 + 1.5 * iqr
+
+    cleaned["is_high_value_order"] = (
+        (cleaned["order_value_inr"] < lower_bound)
+        | (cleaned["order_value_inr"] > upper_bound)
+    )
+
+    # 5. Validate output guarantees
+    assert len(cleaned) == 4000, f"Expected 4000 rows, got {len(cleaned)}"
+    assert cleaned.isna().sum().sum() == 0, "Cleaned DataFrame still has missing values"
+    assert cleaned["order_id"].is_unique, "Duplicate order_id values found"
+
+    return cleaned
 
 def audit_orders(df: pd.DataFrame) -> dict:
     """Return key structural, quality, and summary statistics for the orders DataFrame."""
@@ -61,10 +162,6 @@ def write_audit_markdown(audit_results: dict, output_path: str | Path = "docs/da
     )
 
     output_file.write_text(report_content, encoding="utf-8")
-
-from pathlib import Path
-import pandas as pd
-from data import read_orders
 
 
 def generate_eda_findings(
@@ -188,3 +285,20 @@ if __name__ == "__main__":
     write_audit_markdown(audit, "docs/data_audit.md")
     print("Audit complete. Results written to docs/data_audit.md")
     generate_eda_findings()
+    orders_clean = clean_orders(orders_df)
+
+    output_path = Path("data/processed/orders_clean.csv")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    orders_clean.to_csv(output_path, index=False)
+    print(f"Saved {len(orders_clean)} cleaned rows to {output_path}")
+
+    clean_path = Path("data/processed/orders_clean.csv")
+    orders_clean = pd.read_csv(clean_path)
+
+    orders_features = build_features(orders_clean)
+
+    output_path = Path("data/processed/orders_features.csv")
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    orders_features.to_csv(output_path, index=False)
+    print(f"Saved {orders_features.shape} feature matrix to {output_path}")
+
