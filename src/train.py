@@ -1,9 +1,12 @@
 from pathlib import Path
 import joblib
+import pickle
 import pandas as pd
 import numpy as np
 from sklearn.linear_model import LogisticRegression
 from sklearn.ensemble import RandomForestClassifier
+from sklearn.compose import ColumnTransformer
+from sklearn.inspection import permutation_importance
 from xgboost import XGBClassifier
 
 from sklearn.metrics import (
@@ -23,7 +26,7 @@ from sklearn.model_selection import (
     train_test_split,
 )
 from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 
 
@@ -432,6 +435,257 @@ def evaluate_baseline_and_logreg(X_train, X_test, y_train, y_test):
 
     return logreg_pipeline, dummy_acc, cm_markdown, metrics_markdown
 
+DATA_PATH = Path("data/processed/orders_model.csv")
+REPORT_PATH = Path("docs/modelling_report.md")
+TARGET_COL = "refund_requested"
+DROP_COLS = ["order_id", "customer_id", "order_date", "order_ts"]
+
+
+def load_and_split(data_path: Path):
+    df = pd.read_csv(data_path)
+    y = df[TARGET_COL].astype(int)
+    cols_to_drop = [c for c in [TARGET_COL, *DROP_COLS] if c in df.columns]
+    X = df.drop(columns=cols_to_drop)
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.20, random_state=42, stratify=y
+    )
+    return X_train, X_test, y_train, y_test
+
+
+def build_preprocessor(X_train: pd.DataFrame) -> ColumnTransformer:
+    cat_cols = X_train.select_dtypes(include=["object", "category", "bool"]).columns.tolist()
+    if "segment" in X_train.columns and "segment" not in cat_cols:
+        cat_cols.append("segment")
+    num_cols = [c for c in X_train.columns if c not in cat_cols]
+
+    return ColumnTransformer(
+        transformers=[
+            ("num", StandardScaler(), num_cols),
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), cat_cols),
+        ],
+        remainder="drop",
+    )
+
+
+def process_l2_l1_Regression():
+    X_train, X_test, y_train, y_test = load_and_split(DATA_PATH)
+    preprocessor = build_preprocessor(X_train)
+
+    X_train_proc = preprocessor.fit_transform(X_train)
+    X_test_proc = preprocessor.transform(X_test)
+    feature_names = np.array(
+        [name.split("__", 1)[-1] for name in preprocessor.get_feature_names_out()]
+    )
+
+    # Comparable regularization strength (C = 0.1; lower C = stronger penalty).
+    # Use solver="liblinear" for both so L1 and L2 are compared under the exact
+    # same solver (the default "lbfgs" raises ValueError for L1).
+    reg_c = 0.1
+    solver_name = "liblinear"
+
+    logreg_l2 = LogisticRegression(
+        penalty="l2", C=reg_c, solver=solver_name, max_iter=1000, random_state=42
+    )
+    logreg_l1 = LogisticRegression(
+        penalty="l1", C=reg_c, solver=solver_name, max_iter=1000, random_state=42
+    )
+    logreg_l2.fit(X_train_proc, y_train)
+    logreg_l1.fit(X_train_proc, y_train)
+
+    coef_l2 = logreg_l2.coef_.ravel()
+    coef_l1 = logreg_l1.coef_.ravel()
+
+    l2_zero_count = int(np.sum(coef_l2 == 0.0))
+    l1_zero_mask = coef_l1 == 0.0
+    l1_zero_count = int(np.sum(l1_zero_mask))
+    l1_removed_features = feature_names[l1_zero_mask].tolist()
+
+    # Random Forest with out-of-bag validation
+    rf = RandomForestClassifier(
+        n_estimators=300,
+        oob_score=True,
+        n_jobs=-1,
+        random_state=42,
+    )
+    rf.fit(X_train_proc, y_train)
+    oob_score = float(rf.oob_score_)
+
+    # Top 10 features by impurity (MDI) importance
+    mdi_series = pd.Series(rf.feature_importances_, index=feature_names)
+    top10 = mdi_series.sort_values(ascending=False).head(10)
+    top10_names = top10.index.tolist()
+    top10_indices = [int(np.where(feature_names == f)[0][0]) for f in top10_names]
+
+    # Permutation importance on the held-out test set using ROC-AUC (reporting only)
+    perm = permutation_importance(
+        rf,
+        X_test_proc,
+        y_test,
+        scoring="roc_auc",
+        n_repeats=20,
+        random_state=42,
+        n_jobs=-1,
+    )
+
+    top10_df = pd.DataFrame(
+        {
+            "feature": top10_names,
+            "impurity_importance": [round(float(top10[f]), 6) for f in top10_names],
+            "perm_roc_auc_mean": [round(float(perm.importances_mean[i]), 6) for i in top10_indices],
+            "perm_roc_auc_std": [round(float(perm.importances_std[i]), 6) for i in top10_indices],
+        }
+    )
+
+    no_signal = top10_df.loc[
+        top10_df["perm_roc_auc_mean"] <= 0.0, "feature"
+    ].tolist()
+
+    removed_text = ", ".join(f"`{f}`" for f in l1_removed_features) if l1_removed_features else "None"
+    no_signal_text = (
+        ", ".join(f"`{f}`" for f in no_signal)
+        if no_signal
+        else "None strictly <= 0.0 (check features whose mean minus std crosses zero)."
+    )
+
+    lines = [
+        "\n## Regularization and Interpretation\n",
+        f"- **Solver and regularization strength**: `solver=\"{solver_name}\"`, `C={reg_c}` "
+        "(used because default `lbfgs` raises an error with `penalty=\"l1\"`).",
+        f"- **Exact zero coefficients (L2)**: {l2_zero_count} / {len(feature_names)}",
+        f"- **Exact zero coefficients (L1)**: {l1_zero_count} / {len(feature_names)}",
+        f"- **Features removed by L1**: {removed_text}",
+        f"- **Random Forest OOB score (accuracy)**: {oob_score:.4f}\n",
+        "### Top 10 Random Forest Features (Impurity vs. Test-Set ROC-AUC Permutation Importance)\n",
+        "| Rank | Feature | Impurity Importance | Test Permutation ROC-AUC (Mean ± Std) |",
+        "| ---: | :--- | ---: | ---: |",
+    ]
+    for rank, row in enumerate(top10_df.itertuples(index=False), start=1):
+        lines.append(
+            f"| {rank} | `{row.feature}` | {row.impurity_importance:.6f} | "
+            f"{row.perm_roc_auc_mean:.6f} ± {row.perm_roc_auc_std:.6f} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            f"- **Top-10 features carrying no real signal (`perm_roc_auc_mean <= 0`)**: {no_signal_text}",
+            "- **Note**: Permutation importance is reported on `X_test` strictly for diagnostics; "
+            "no feature selection or model tuning is performed from it.",
+        ]
+    )
+
+    section = "\n".join(lines) + "\n"
+    print(section)
+
+    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with REPORT_PATH.open("a", encoding="utf-8") as f:
+        f.write(section)
+
+DATA_PATH = Path("data/processed/orders_model.csv")
+REPORT_PATH = Path("docs/modelling_report.md")
+TARGET_COL = "refund_requested"
+DROP_COLS = ["order_id", "customer_id", "order_date", "order_ts"]
+RISK_THRESHOLD = 0.20  # Replace with your chosen cost-optimal RISK_THRESHOLD
+GROUPS = ("Metro", "Tier-2")
+
+def fairness_check():
+    df = pd.read_csv(DATA_PATH)
+    y = df[TARGET_COL].astype(int)
+    X = df.drop(columns=[c for c in [TARGET_COL, *DROP_COLS] if c in df.columns])
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.20, random_state=42, stratify=y
+    )
+
+    cat_cols = X_train.select_dtypes(include=["object", "category", "bool"]).columns.tolist()
+    if "segment" in X_train.columns and "segment" not in cat_cols:
+        cat_cols.append("segment")
+    num_cols = [c for c in X_train.columns if c not in cat_cols]
+
+    preprocessor = ColumnTransformer(
+        transformers=[
+            ("num", StandardScaler(), num_cols),
+            ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), cat_cols),
+        ],
+        remainder="drop",
+    )
+
+    X_train_proc = preprocessor.fit_transform(X_train)
+    X_test_proc = preprocessor.transform(X_test)
+
+    # Replace with your loaded champion model if saved as a pickle/joblib artifact
+    
+    artifact_path = Path("models/champion_model.pkl")
+    try:
+        artifact = joblib.load(artifact_path)
+    except Exception:
+        with artifact_path.open("rb") as f:
+            artifact = pickle.load(f)
+
+    if isinstance(artifact, dict):
+        # Grab the saved estimator object regardless of key name ("model", "estimator", "pipeline", etc.)
+        champion = next(
+            v for v in artifact.values() if hasattr(v, "predict_proba")
+        )
+        saved_prep = next(
+            (v for v in artifact.values() if hasattr(v, "transform") and not hasattr(v, "predict_proba")),
+            None,
+        )
+    else:
+        champion = artifact
+        saved_prep = None
+    champion.fit(X_train_proc, y_train)
+
+    y_prob = champion.predict_proba(X_test_proc)[:, 1]
+    y_pred = (y_prob >= RISK_THRESHOLD).astype(int)
+
+    # Recover city_tier from X_test directly or from one-hot columns
+    if "city_tier" in X_test.columns:
+        city_tier = X_test["city_tier"].astype(str).to_numpy()
+    else:
+        city_tier = np.where(
+            X_test["city_tier_Metro"] == 1,
+            "Metro",
+            np.where(X_test["city_tier_Tier-2"] == 1, "Tier-2", "Other"),
+        )
+
+    metrics = {}
+    for g in GROUPS:
+        mask = city_tier == g
+        yt = y_test.to_numpy()[mask]
+        yp = y_pred[mask]
+        metrics[g] = {
+            "n": int(mask.sum()),
+            "positives": int(yt.sum()),
+            "pred_risky_rate": float(yp.mean()),
+            "recall": float(recall_score(yt, yp, zero_division=0)),
+            "precision": float(precision_score(yt, yp, zero_division=0)),
+        }
+
+    m, t = metrics["Metro"], metrics["Tier-2"]
+    dp_gap = abs(m["pred_risky_rate"] - t["pred_risky_rate"])
+    rec_gap = abs(m["recall"] - t["recall"])
+    prec_gap = abs(m["precision"] - t["precision"])
+
+    lines = [
+        f"\n## Fairness Check (`city_tier`: Metro vs. Tier-2 at `RISK_THRESHOLD = {RISK_THRESHOLD}`)\n",
+        "| Group | Test Orders (`n`) | Positive Orders | Predicted Risky Share (DP) | Recall (TPR) | Precision (PPV) |",
+        "| :--- | ---: | ---: | ---: | ---: | ---: |",
+        f"| `Metro` | {m['n']} | {m['positives']} | {m['pred_risky_rate']:.4f} | {m['recall']:.4f} | {m['precision']:.4f} |",
+        f"| `Tier-2` | {t['n']} | {t['positives']} | {t['pred_risky_rate']:.4f} | {t['recall']:.4f} | {t['precision']:.4f} |",
+        f"| **Absolute Gap** | — | — | **{dp_gap:.4f}** | **{rec_gap:.4f}** | **{prec_gap:.4f}** |",
+        "",
+        "- **Sample-size caveat**: Treat all gaps as **indicative only** because `Tier-2` has only about 18 positive test orders, meaning a single flipped prediction moves recall by roughly `1 / 18 ≈ 0.056` (5.6 percentage points).",
+    ]
+
+    report_block = "\n".join(lines) + "\n"
+    print(report_block)
+
+    REPORT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    with REPORT_PATH.open("a", encoding="utf-8") as f:
+        f.write(report_block)
+
 
 if __name__ == "__main__":
 # === Stratified Train/Test Split Summary ===
@@ -464,7 +718,11 @@ if __name__ == "__main__":
     #  blindly predicts "no refund" for every order achieves nearly 90% accuracy
     # while failing to detect a single actual refund request (0% recall). 
     X_train, X_test, y_train, y_test = load_and_split_data()
-    evaluate_baseline_and_logreg(X_train, X_test, y_train, y_test)
-    compare_models(X_train, X_test, y_train, y_test)
+    # evaluate_baseline_and_logreg(X_train, X_test, y_train, y_test)
+    # compare_models(X_train, X_test, y_train, y_test)
     results_df, champion_name, champion_estimator = tune_and_select_champion(X_train, X_test, y_train, y_test)
-    evaluate_threshold_costs(champion_estimator,X_test,y_test)
+    cost_df, best_threshold = evaluate_threshold_costs(champion_estimator,X_test,y_test)
+    # process_l2_l1_Regression()
+    RISK_THRESHOLD = best_threshold
+    fairness_check()
+

@@ -152,3 +152,117 @@ Saved champion model to models/champion_model.pkl
 
 Cheapest Threshold: 0.2 (Total Test Cost = INR 6,480)
 
+
+## Regularization and Interpretation
+
+- **Solver and regularization strength**: `solver="liblinear"`, `C=0.1` (used because default `lbfgs` raises an error with `penalty="l1"`).
+- **Exact zero coefficients (L2)**: 0 / 52
+- **Exact zero coefficients (L1)**: 39 / 52
+- **Features removed by L1**: `order_value_inr`, `delivery_distance_km`, `promised_eta_min`, `customer_age`, `customer_tenure_days`, `order_month`, `order_dayofweek`, `delay_ratio`, `value_per_item`, `membership_level_code`, `city_tier_Metro`, `city_tier_Tier-2`, `cuisine_category_North Indian`, `cuisine_category_South Indian`, `payment_mode_Card`, `payment_mode_Cash on Delivery`, `payment_mode_Wallet`, `weather_Clear`, `weather_Rain`, `city_Bengaluru`, `city_Chennai`, `city_Coimbatore`, `city_Delhi`, `city_Hyderabad`, `city_Indore`, `city_Jaipur`, `city_Lucknow`, `city_Mumbai`, `city_Pune`, `is_high_value_order_False`, `is_high_value_order_True`, `is_weekend_False`, `is_weekend_True`, `distance_band_long`, `distance_band_short`, `distance_band_very_long`, `segment_0`, `segment_1`, `segment_2`
+- **Random Forest OOB score (accuracy)**: 0.9038
+
+### Top 10 Random Forest Features (Impurity vs. Test-Set ROC-AUC Permutation Importance)
+
+| Rank | Feature | Impurity Importance | Test Permutation ROC-AUC (Mean ± Std) |
+| ---: | :--- | ---: | ---: |
+| 1 | `delay_min` | 0.101599 | 0.025879 ± 0.015673 |
+| 2 | `delay_ratio` | 0.099869 | 0.026744 ± 0.016060 |
+| 3 | `actual_delivery_min` | 0.086034 | 0.004527 ± 0.010210 |
+| 4 | `value_per_item` | 0.053288 | -0.000470 ± 0.007306 |
+| 5 | `avg_order_value_inr` | 0.049412 | 0.000255 ± 0.006225 |
+| 6 | `order_value_inr` | 0.049385 | -0.000262 ± 0.009243 |
+| 7 | `delivery_distance_km` | 0.049028 | -0.009432 ± 0.006081 |
+| 8 | `restaurant_rating` | 0.048771 | 0.019028 ± 0.008497 |
+| 9 | `customer_tenure_days` | 0.046428 | -0.000940 ± 0.003591 |
+| 10 | `promised_eta_min` | 0.041765 | -0.004819 ± 0.008378 |
+
+- **Top-10 features carrying no real signal (`perm_roc_auc_mean <= 0`)**: `value_per_item`, `order_value_inr`, `delivery_distance_km`, `customer_tenure_days`, `promised_eta_min`
+- **Note**: Permutation importance is reported on `X_test` strictly for diagnostics; no feature selection or model tuning is performed from it.
+
+## Fairness Check (`city_tier`: Metro vs. Tier-2 at `RISK_THRESHOLD = 0.2`)
+
+| Group | Test Orders (`n`) | Positive Orders | Predicted Risky Share (DP) | Recall (TPR) | Precision (PPV) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `Metro` | 634 | 67 | 0.1356 | 0.4627 | 0.3605 |
+| `Tier-2` | 166 | 18 | 0.2169 | 0.5000 | 0.2500 |
+| **Absolute Gap** | — | — | **0.0812** | **0.0373** | **0.1105** |
+
+- **Sample-size caveat**: Treat all gaps as **indicative only** because `Tier-2` has only about 18 positive test orders, meaning a single flipped prediction moves recall by roughly `1 / 18 ≈ 0.056` (5.6 percentage points).
+
+## Fairness Check (`city_tier`: Metro vs. Tier-2 at `RISK_THRESHOLD = 0.2`)
+
+| Group | Test Orders (`n`) | Positive Orders | Predicted Risky Share (DP) | Recall (TPR) | Precision (PPV) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `Metro` | 634 | 67 | 0.1025 | 0.4328 | 0.4462 |
+| `Tier-2` | 166 | 18 | 0.1747 | 0.5000 | 0.3103 |
+| **Absolute Gap** | — | — | **0.0722** | **0.0672** | **0.1358** |
+
+- **Sample-size caveat**: Treat all gaps as **indicative only** because `Tier-2` has only about 18 positive test orders, meaning a single flipped prediction moves recall by roughly `1 / 18 ≈ 0.056` (5.6 percentage points).
+
+## Regularization and Interpretation
+* **Solver and regularization strength**: `solver="liblinear"`, `C=0.1` (used because default `lbfgs` raises an error with `penalty="l1"`).
+* **Exact zero coefficients (L2)**: `0 / 52`
+* **Exact zero coefficients (L1)**: `39 / 52`
+* **Features removed by L1**: `order_value_inr`, `delivery_distance_km`, `promised_eta_min`, `customer_age`, `customer_tenure_days`, `order_month`, `order_dayofweek`, `delay_ratio`, `value_per_item`, `membership_level_code`, `city_tier_Metro`, `city_tier_Tier-2`, `cuisine_category_North Indian`, `cuisine_category_South Indian`, `payment_mode_Card`, `payment_mode_Cash on Delivery`, `payment_mode_Wallet`, `weather_Clear`, `weather_Rain`, `city_Bengaluru`, `city_Chennai`, `city_Coimbatore`, `city_Delhi`, `city_Hyderabad`, `city_Indore`, `city_Jaipur`, `city_Lucknow`, `city_Mumbai`, `city_Pune`, `is_high_value_order_False`, `is_high_value_order_True`, `is_weekend_False`, `is_weekend_True`, `distance_band_long`, `distance_band_short`, `distance_band_very_long`, `segment_0`, `segment_1`, `segment_2`
+* **Random Forest out-of-bag (OOB) score (accuracy)**: `0.9038`
+
+### Top 10 Random Forest Features (Impurity vs. Test-Set ROC-AUC Permutation Importance)
+
+| Rank | Feature | Impurity Importance | Test Permutation ROC-AUC (Mean ± Std) |
+| ---: | :--- | ---: | ---: |
+| 1 | `delay_min` | 0.101599 | 0.025879 ± 0.015673 |
+| 2 | `delay_ratio` | 0.099869 | 0.026744 ± 0.016060 |
+| 3 | `actual_delivery_min` | 0.086034 | 0.004527 ± 0.010210 |
+| 4 | `value_per_item` | 0.053288 | -0.000470 ± 0.007306 |
+| 5 | `avg_order_value_inr` | 0.049412 | 0.000255 ± 0.006225 |
+| 6 | `order_value_inr` | 0.049385 | -0.000262 ± 0.009243 |
+| 7 | `delivery_distance_km` | 0.049028 | -0.009432 ± 0.006081 |
+| 8 | `restaurant_rating` | 0.048771 | 0.019028 ± 0.008497 |
+| 9 | `customer_tenure_days` | 0.046428 | -0.000940 ± 0.003591 |
+| 10 | `promised_eta_min` | 0.041765 | -0.004819 ± 0.008378 |
+
+The top three delay metrics (`delay_min`, `delay_ratio`, `actual_delivery_min`) along with `restaurant_rating` make clear business sense because late deliveries and lower-rated restaurants are the main operational triggers for refund claims. By contrast, continuous order-size and account columns (`value_per_item`, `avg_order_value_inr`, `order_value_inr`, `delivery_distance_km`, `customer_tenure_days`, and `promised_eta_min`) cluster near `0.042–0.053` in impurity importance mainly because tree splits favor continuous variables with many unique cut points.
+
+* **Carrying no real signal (`mean <= 0`)**: `value_per_item` (`-0.000470`), `order_value_inr` (`-0.000262`), `delivery_distance_km` (`-0.009432`), `customer_tenure_days` (`-0.000940`), and `promised_eta_min` (`-0.004819`).
+* **Overlapping zero within 1 std (`mean - std <= 0`)**: `avg_order_value_inr` (`0.000255 ± 0.006225`) and `actual_delivery_min` (`0.004527 ± 0.010210`).
+* **Consistent positive signal (`mean - std > 0`)**: `delay_ratio` (`0.026744 ± 0.016060`), `delay_min` (`0.025879 ± 0.015673`), and `restaurant_rating` (`0.019028 ± 0.008497`).
+* **Diagnostic note**: Test-set permutation importance with `scoring="roc_auc"` is logged strictly for reporting; no feature selection or tuning is performed from it.
+
+## Fairness Check (`city_tier`: `Metro` vs. `Tier-2` at `RISK_THRESHOLD = 0.2`)
+
+| Group | Test Orders (`n`) | Positive Orders | Base Refund Rate | Predicted Risky Share (DP) | Recall (TPR) | Precision (PPV) |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `Metro` | 634 | 67 | 0.1057 | 0.1025 | 0.4328 | 0.4462 |
+| `Tier-2` | 166 | 18 | 0.1084 | 0.1747 | 0.5000 | 0.3103 |
+| **Absolute Gap** | — | — | **0.0028** | **0.0722** | **0.0672** | **0.1358** |
+
+* **Sample-size caveat**: Treat all gaps as **indicative only** because `Tier-2` has only `18` positive test orders, so a single flipped positive prediction changes `Tier-2` recall by roughly `1 / 18 ≈ 0.056` (`5.6` percentage points).
+* **Demographic parity (`0.0722` gap)**: Not acceptable against a `0.05` target despite nearly identical base refund rates (`10.57%` vs. `10.84%`). *Mitigation*: Tune a separate validation threshold per `city_tier` (raising `Tier-2` slightly above `0.2`) while tracking the INR 15 false-positive vs. INR 120 false-negative cost trade-off.
+* **Equalized odds — recall (`0.0672` gap)**: Acceptable (indicative only), staying within an `0.08–0.10` tolerance. *Mitigation if it widened*: Lower the threshold for the lower-recall tier or apply group-balanced `sample_weight` during training.
+* **Precision (`0.1358` gap)**: Not acceptable against an `0.08–0.10` tolerance (`31.03%` in `Tier-2` vs. `44.62%` in `Metro`). *Mitigation*: Fit group-aware probability calibration (Platt scaling or isotonic regression on a validation fold stratified by `(city_tier, refund_requested)`) before applying `RISK_THRESHOLD = 0.2`.
+
+## Inference Module (`src/predict.py`)
+
+* **`load_model(version)`**: Loads `models/model_v1.pkl` or `models/model_v2.pkl` via `joblib`, unwrapping dictionary bundles or bare estimators into a normalized dict (`estimator`, `preprocessor`, `feature_columns`, `version`).
+* **`predict_one(order_dict, version="v2")`**: Accepts one cleaned order dictionary (all columns except `refund_requested`, including `customer_id`), builds features via `src.features.build_features`, joins `segment` from `data/processed/customer_segments.csv` (falling back to the modal segment for unseen customers), aligns feature columns, and returns a Python `float` risk probability.
+* **`predict_batch(input_csv, output_csv, version="v2", threshold=0.2)`**: Scores all cleaned orders in `input_csv`, appends `risk_probability` and `predicted_risky` (`risk_probability >= 0.2`), writes `output_csv`, and returns the scored DataFrame.
+* **Target-column assertion handling**: `_predict_probs` adds a temporary placeholder `refund_requested = 0` before calling `src.features.build_features` (which asserts `refund_requested` exists) and drops it immediately afterward so the target never enters feature alignment or prediction.
+* **Module smoke test**: Run `python -m src.predict` from the repository root with a single sample row converted via `.to_dict()`.
+
+### Batch & Single-Order Inference Verification (`RISK_THRESHOLD = 0.2`)
+
+| order_id | customer_id | refund_probability | high_refund_risk |
+| :--- | :--- | ---: | ---: |
+| `ORD001627` | `C0878` | 0.2138 | 1 |
+| `ORD001259` | `C0788` | 0.0561 | 0 |
+| `ORD003630` | `C0361` | 0.0479 | 0 |
+| `ORD000902` | `C0754` | 0.0524 | 0 |
+| `ORD002867` | `C0724` | 0.0621 | 0 |
+| `ORD003968` | `C0647` | 0.1115 | 0 |
+| `ORD001940` | `C0792` | 0.1131 | 0 |
+| `ORD002320` | `C0036` | 0.1147 | 0 |
+| `ORD001336` | `C0269` | 0.0466 | 0 |
+| `ORD001889` | `C0318` | 0.0957 | 0 |
+
+* **Batch flagging**: Only `ORD001627` (`C0878`, `refund_probability = 0.2138 >= 0.2`) is flagged with `high_refund_risk = 1` among the first 10 orders.
+* **Single-order check (`predict_one`)**: Returned `0.05613023415207863`, matching row 2 (`ORD001259`, `C0788`, rounded to `0.0561` in the batch table) because index `1` was passed to `predict_one` while index `0` (`ORD001627`, `0.2138`) was printed in the single-order summary table.
