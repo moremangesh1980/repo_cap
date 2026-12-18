@@ -1,6 +1,11 @@
 from pathlib import Path
+import joblib
 import pandas as pd
+import numpy as np
 from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import RandomForestClassifier
+from xgboost import XGBClassifier
+
 from sklearn.metrics import (
     accuracy_score,
     confusion_matrix,
@@ -9,9 +14,67 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
-from sklearn.model_selection import train_test_split
+
+from sklearn.model_selection import (
+    GridSearchCV,
+    cross_val_score,
+    RandomizedSearchCV,
+    StratifiedKFold,
+    train_test_split,
+)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+
+
+
+def evaluate_threshold_costs(
+    champion_estimator,
+    X_test,
+    y_test,
+    thresholds=(0.2, 0.3, 0.4, 0.5),
+    fp_cost: int = 15,
+    fn_cost: int = 120,
+):
+    """Evaluate champion model at multiple probability thresholds using INR cost model."""
+    y_prob = champion_estimator.predict_proba(X_test)[:, 1]
+    rows = []
+
+    for thresh in thresholds:
+        y_pred = (y_prob >= thresh).astype(int)
+        tn, fp, fn, tp = confusion_matrix(y_test, y_pred).ravel()
+
+        precision = precision_score(y_test, y_pred, zero_division=0)
+        recall = recall_score(y_test, y_pred, zero_division=0)
+        f1 = f1_score(y_test, y_pred, zero_division=0)
+        total_cost = int(fp * fp_cost + fn * fn_cost)
+
+        rows.append(
+            {
+                "Threshold": thresh,
+                "TN": int(tn),
+                "FP": int(fp),
+                "FN": int(fn),
+                "TP": int(tp),
+                "Precision": round(float(precision), 4),
+                "Recall": round(float(recall), 4),
+                "F1": round(float(f1), 4),
+                "Total Cost (INR)": total_cost,
+            }
+        )
+
+    cost_df = pd.DataFrame(rows)
+    print("\n=== Champion Threshold & Cost Analysis (FP = INR 15, FN = INR 120) ===")
+    print(cost_df.to_markdown(index=False))
+
+    best_row = cost_df.loc[cost_df["Total Cost (INR)"].idxmin()]
+    best_threshold = float(best_row["Threshold"])
+    min_cost = int(best_row["Total Cost (INR)"])
+
+    print(
+        f"\nCheapest Threshold: {best_threshold} "
+        f"(Total Test Cost = INR {min_cost:,})"
+    )
+    return cost_df, best_threshold
 
 
 def load_and_split_data(
@@ -77,6 +140,245 @@ def load_and_split_data(
     return X_train, X_test, y_train, y_test
 
 
+def compare_models(X_train, X_test, y_train, y_test):
+    """Train Logistic Regression, Random Forest (oob_score=True), and XGBoost,
+    and evaluate test metrics, 5-fold stratified CV ROC AUC, and overfitting gap."""
+    models = {
+        "Logistic Regression": Pipeline(
+            steps=[
+                ("scaler", StandardScaler()),
+                ("model", LogisticRegression(random_state=42, max_iter=1000)),
+            ]
+        ),
+        "Random Forest": RandomForestClassifier(
+            n_estimators=200,
+            oob_score=True,
+            random_state=42,
+            n_jobs=-1,
+        ),
+        "XGBoost": XGBClassifier(
+            n_estimators=200,
+            learning_rate=0.05,
+            max_depth=4,
+            subsample=0.8,
+            colsample_bytree=0.8,
+            eval_metric="logloss",
+            random_state=42,
+            n_jobs=-1,
+        ),
+    }
+
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    comparison_rows = []
+    overfit_rows = []
+
+    for name, clf in models.items():
+        # 1. 5-fold stratified CV ROC AUC on training set only
+        cv_scores = cross_val_score(
+            clf, X_train, y_train, cv=cv, scoring="roc_auc", n_jobs=-1
+        )
+        cv_mean = float(np.mean(cv_scores))
+        cv_std = float(np.std(cv_scores))
+
+        # 2. Fit on full training set
+        clf.fit(X_train, y_train)
+
+        # 3. Training set ROC AUC (to measure train-vs-CV overfitting gap)
+        train_prob = clf.predict_proba(X_train)[:, 1]
+        train_auc = float(roc_auc_score(y_train, train_prob))
+        gap = train_auc - cv_mean
+
+        # 4. Held-out test set metrics
+        test_pred = clf.predict(X_test)
+        test_prob = clf.predict_proba(X_test)[:, 1]
+
+        precision = float(precision_score(y_test, test_pred, zero_division=0))
+        recall = float(recall_score(y_test, test_pred, zero_division=0))
+        f1 = float(f1_score(y_test, test_pred, zero_division=0))
+        test_auc = float(roc_auc_score(y_test, test_prob))
+
+        # Optional OOB score print for Random Forest
+        if name == "Random Forest":
+            print(f"Random Forest OOB Accuracy Score: {clf.oob_score_:.4f}")
+
+        comparison_rows.append(
+            {
+                "Model": name,
+                "Test Precision": f"{precision:.4f}",
+                "Test Recall": f"{recall:.4f}",
+                "Test F1": f"{f1:.4f}",
+                "Test ROC AUC": f"{test_auc:.4f}",
+                "5-Fold CV ROC AUC (Mean ± SD)": f"{cv_mean:.4f} ± {cv_std:.4f}",
+            }
+        )
+
+        overfit_rows.append(
+            {
+                "Model": name,
+                "Train ROC AUC": f"{train_auc:.4f}",
+                "CV ROC AUC (Mean)": f"{cv_mean:.4f}",
+                "Gap (Train - CV)": f"{gap:+.4f}",
+            }
+        )
+
+    comparison_df = pd.DataFrame(comparison_rows)
+    overfit_df = pd.DataFrame(overfit_rows)
+
+    print("\n=== Model Comparison Table (Test Set & 5-Fold Stratified CV) ===")
+    print(comparison_df.to_markdown(index=False))
+
+    print("\n=== Overfitting Analysis (Train ROC AUC vs. 5-Fold CV ROC AUC) ===")
+    print(overfit_df.to_markdown(index=False))
+
+    return comparison_df, overfit_df
+
+def tune_and_select_champion(X_train, X_test, y_train, y_test):
+    """Tune Random Forest (GridSearchCV) and XGBoost (RandomizedSearchCV),
+    evaluate on test set, and select champion by CV score."""
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    scoring_metric = "roc_auc"
+
+    # 1. GridSearchCV for Random Forest (3 x 3 x 2 = 18 combinations)
+    # 1. GridSearchCV for Random Forest (3 x 3 x 3 = 27 combinations)
+        # 1. GridSearchCV for Random Forest (3 x 3 x 3 = 27 combinations)
+    rf_param_grid = {
+        "n_estimators": (100, 200, 300),
+        "max_depth": (4, 6, 10),
+        "min_samples_leaf": (2, 5, 15),
+    }
+
+    # 2. RandomizedSearchCV for XGBoost (fixed n_iter = 15 combinations)
+    xgb_param_dist = {
+        "n_estimators": (100, 200, 300, 400),
+        "max_depth": (2, 3, 4, 6),
+        "learning_rate": (0.01, 0.03, 0.05, 0.1),
+        "subsample": (0.7, 0.8, 0.9, 1.0),
+        "colsample_bytree": (0.7, 0.8, 0.9, 1.0),
+        "min_child_weight": (1, 3, 5, 10),
+    }
+
+ 
+
+    rf_grid = GridSearchCV(
+        estimator=RandomForestClassifier(random_state=42, n_jobs=-1),
+        param_grid=rf_param_grid,
+        cv=cv,
+        scoring=scoring_metric,
+        n_jobs=-1,
+        refit=True,
+    )
+    rf_grid.fit(X_train, y_train)
+    rf_n_combos = len(rf_grid.cv_results_["params"])
+
+    # 2. RandomizedSearchCV for XGBoost (fixed n_iter = 15 combinations)
+    xgb_param_dist = {
+        "n_estimators": (100, 200, 300, 400),
+        "max_depth": (2, 3, 4, 6),
+        "learning_rate": (0.01, 0.03, 0.05, 0.1),
+        "subsample": (0.7, 0.8, 0.9, 1.0),
+        "colsample_bytree": (0.7, 0.8, 0.9, 1.0),
+        "min_child_weight": (1, 3, 5, 10),
+    }
+
+    xgb_random = RandomizedSearchCV(
+        estimator=XGBClassifier(
+            eval_metric="logloss",
+            random_state=42,
+            n_jobs=-1,
+        ),
+        param_distributions=xgb_param_dist,
+        n_iter=15,
+        cv=cv,
+        scoring=scoring_metric,
+        random_state=42,
+        n_jobs=-1,
+        refit=True,
+    )
+    xgb_random.fit(X_train, y_train)
+    xgb_n_combos = len(xgb_random.cv_results_["params"])
+
+    # 3. Also compute 5-fold CV ROC AUC for Logistic Regression to compare all candidates fairly
+    logreg_pipe = Pipeline(
+        steps=[
+            ("scaler", StandardScaler()),
+            ("model", LogisticRegression(random_state=42, max_iter=1000)),
+        ]
+    )
+    logreg_grid = GridSearchCV(
+        estimator=logreg_pipe,
+        param_grid={"model__C": [0.01, 0.1, 1.0, 10.0]},
+        cv=cv,
+        scoring=scoring_metric,
+        n_jobs=-1,
+        refit=True,
+    )
+    logreg_grid.fit(X_train, y_train)
+
+    # 4. Report search combinations & best_params_
+    print("\n=== Hyperparameter Search Summary ===")
+    print(f"Scoring Metric: {scoring_metric}")
+    print(f"Random Forest (GridSearchCV) combinations evaluated: {rf_n_combos}")
+    print(f"Random Forest best_params_: {rf_grid.best_params_}")
+    print(f"Random Forest Best 5-Fold CV ROC AUC: {rf_grid.best_score_:.4f}\n")
+
+    print(f"XGBoost (RandomizedSearchCV) combinations evaluated: {xgb_n_combos}")
+    print(f"XGBoost best_params_: {xgb_random.best_params_}")
+    print(f"XGBoost Best 5-Fold CV ROC AUC: {xgb_random.best_score_:.4f}\n")
+
+    print(f"Logistic Regression best_params_: {logreg_grid.best_params_}")
+    print(f"Logistic Regression Best 5-Fold CV ROC AUC: {logreg_grid.best_score_:.4f}")
+
+    # 5. Evaluate best_estimator_ of each tuned model on the held-out test set
+    candidates = {
+        "Tuned Random Forest": (rf_grid.best_score_, rf_grid.best_estimator_),
+        "Tuned XGBoost": (xgb_random.best_score_, xgb_random.best_estimator_),
+        "Tuned Logistic Regression": (logreg_grid.best_score_, logreg_grid.best_estimator_),
+    }
+
+    rows = []
+    for name, (cv_score, estimator) in candidates.items():
+        y_pred = estimator.predict(X_test)
+        y_prob = estimator.predict_proba(X_test)[:, 1]
+        rows.append(
+            {
+                "Model": name,
+                "5-Fold CV ROC AUC": round(float(cv_score), 4),
+                "Test Precision": round(float(precision_score(y_test, y_pred, zero_division=0)), 4),
+                "Test Recall": round(float(recall_score(y_test, y_pred, zero_division=0)), 4),
+                "Test F1": round(float(f1_score(y_test, y_pred, zero_division=0)), 4),
+                "Test ROC AUC": round(float(roc_auc_score(y_test, y_prob)), 4),
+            }
+        )
+
+    results_df = pd.DataFrame(rows)
+    print("\n=== Tuned Models: 5-Fold CV vs. Test Set Metrics ===")
+    print(results_df.to_markdown(index=False))
+
+    # 6. Pick the champion strictly by highest 5-fold cross-validated score (not test score)
+    champion_name = max(candidates.keys(), key=lambda k: candidates[k][0])
+    champion_cv_score, champion_estimator = candidates[champion_name]
+
+    print(
+        f"\nChampion Model (selected strictly by highest 5-Fold CV ROC AUC): "
+        f"{champion_name} (CV ROC AUC = {champion_cv_score:.4f})"
+    )
+
+    # Save champion model + feature columns for downstream inference
+    Path("models").mkdir(parents=True, exist_ok=True)
+    joblib.dump(
+        {
+            "model_name": champion_name,
+            "estimator": champion_estimator,
+            "feature_columns": X_train.columns.tolist(),
+            "cv_roc_auc": float(champion_cv_score),
+        },
+        "models/champion_model.pkl",
+    )
+    print("Saved champion model to models/champion_model.pkl")
+
+    return results_df, champion_name, champion_estimator
+
+
 def evaluate_baseline_and_logreg(X_train, X_test, y_train, y_test):
     """Evaluate dummy 'no refund' baseline and standardized Logistic Regression."""
     # 1. Baseline: Always predict "no refund" (0)
@@ -132,6 +434,29 @@ def evaluate_baseline_and_logreg(X_train, X_test, y_train, y_test):
 
 
 if __name__ == "__main__":
+# === Stratified Train/Test Split Summary ===
+# Train (80%): total=3200 | class_0=2858 | class_1=342 | refund_rate=10.688%
+# Test (20%): total=800 | class_0=715 | class_1=85 | refund_rate=10.625%
+
+# === Dummy 'Always No Refund' Baseline ===
+# Test Accuracy: 0.8938 (89.375%)
+
+# === Logistic Regression (Standardised) Test Results ===
+
+# Confusion Matrix:
+# | | Predicted No Refund (0) | Predicted Refund (1) |
+# |:---|---:|---:|
+# | **Actual No Refund (0)** | 713 (TN) | 2 (FP) |
+# | **Actual Refund (1)** | 67 (FN) | 18 (TP) |
+
+# Classification Metrics:
+# | Metric | Test Score |
+# |:---|---:|
+# | Precision | 0.9000 |
+# | Recall | 0.2118 |
+# | F1 Score | 0.3429 |
+# | ROC AUC | 0.7847 |
+
     # A model that always predicts "no refund" achieves an accuracy of 89.375% (\(715 / 800\) orders) on the test set.
 
     # Why Accuracy Is a Poor Measure Here
@@ -140,3 +465,6 @@ if __name__ == "__main__":
     # while failing to detect a single actual refund request (0% recall). 
     X_train, X_test, y_train, y_test = load_and_split_data()
     evaluate_baseline_and_logreg(X_train, X_test, y_train, y_test)
+    compare_models(X_train, X_test, y_train, y_test)
+    results_df, champion_name, champion_estimator = tune_and_select_champion(X_train, X_test, y_train, y_test)
+    evaluate_threshold_costs(champion_estimator,X_test,y_test)

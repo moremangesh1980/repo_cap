@@ -76,3 +76,31 @@ if __name__ == "__main__":
     output_path.parent.mkdir(parents=True, exist_ok=True)
     orders_features.to_csv(output_path, index=False)
     print(f"Saved {orders_features.shape} feature matrix to {output_path}")
+
+
+
+# === Logistic Regression (Standardised) Test Results ===
+
+# Confusion Matrix:
+# | | Predicted No Refund (0) | Predicted Refund (1) |
+# |:---|---:|---:|
+# | **Actual No Refund (0)** | 713 (TN) | 2 (FP) |
+# | **Actual Refund (1)** | 67 (FN) | 18 (TP) |
+
+# Classification Metrics:
+# | Metric | Test Score |
+# |:---|---:|
+# | Precision | 0.9000 |
+# | Recall | 0.2118 |
+# | F1 Score | 0.3429 |
+# | ROC AUC | 0.7847 |
+# Standardized Logistic Regression model achieves strong ranking ability (ROC AUC = 0.7847) and very high precision (0.9000),
+#  but suffers from low recall (0.2118) due to the default 0.50 probability threshold on an imbalanced dataset (~10.6% refund rate).
+
+# Breakdown of the Confusion Matrix (800 Test Orders)
+# True Negatives (713 / 715): The model correctly identifies 99.7% of
+#  non-refund orders, generating only 2 False Positives (false alarms). 
+#  True Positives (18 / 85): Out of 85 actual refund requests 
+#  in the test set, the model catches 18 and misses 67 (False Negatives). 
+#  Overall Accuracy (91.38%): (713 + 18) / 800 = 91.375%, beating 
+#  the dummy "no refund" baseline (89.375%) by 2.0 percentage points.
