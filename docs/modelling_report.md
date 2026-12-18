@@ -266,3 +266,49 @@ The top three delay metrics (`delay_min`, `delay_ratio`, `actual_delivery_min`) 
 
 * **Batch flagging**: Only `ORD001627` (`C0878`, `refund_probability = 0.2138 >= 0.2`) is flagged with `high_refund_risk = 1` among the first 10 orders.
 * **Single-order check (`predict_one`)**: Returned `0.05613023415207863`, matching row 2 (`ORD001259`, `C0788`, rounded to `0.0561` in the batch table) because index `1` was passed to `predict_one` while index `0` (`ORD001627`, `0.2138`) was printed in the single-order summary table.
+
+## Tuning.
+
+=== Champion Threshold & Cost Analysis (FP = INR 15, FN = INR 120) ===
+
+|   Threshold |   TN |   FP |   FN |   TP |   Precision |   Recall |     F1 |   Total Cost (INR) |
+|------------:|-----:|-----:|-----:|-----:|------------:|---------:|-------:|-------------------:|
+|         0.2 |  659 |   56 |   47 |   38 |      0.4043 |   0.4471 | 0.4246 |               6480 |
+|         0.3 |  703 |   12 |   61 |   24 |      0.6667 |   0.2824 | 0.3967 |               7500 |
+|         0.4 |  714 |    1 |   65 |   20 |      0.9524 |   0.2353 | 0.3774 |               7815 |
+|         0.5 |  715 |    0 |   70 |   15 |      1      |   0.1765 | 0.3    |               8400 |
+
+Cheapest Threshold: 0.2 (Total Test Cost = INR 6,480)
+
+
+## Tuning.
+
+=== K-Means Evaluation (K=2..6) ===
+|   K |   inertia |   silhouette_score |
+|----:|----------:|-------------------:|
+|   2 |   2042.33 |             0.3889 |
+|   3 |   1452.06 |             0.4533 |
+|   4 |   1029.45 |             0.4534 |
+|   5 |    746.55 |             0.4622 |
+|   6 |    663.34 |             0.4475 |
+
+=== Segment Profile Table ===
+|   segment |   customers |   mean_orders_last_90d |   mean_avg_order_value_inr |   mean_customer_tenure_days |   order_refund_rate |
+|----------:|------------:|-----------------------:|---------------------------:|----------------------------:|--------------------:|
+|         0 |         383 |                  0.943 |                    344.259 |                      74.491 |               0.111 |
+|         1 |         372 |                  3.503 |                    301.174 |                     714.067 |               0.101 |
+|         2 |         293 |                  1.174 |                    760.823 |                     533.823 |               0.12  |
+
+Saved orders_model.csv, customer_segments.csv, and models/segmenter.pkl
+
+=== Champion Threshold & Cost Analysis (FP = INR 15, FN = INR 120) ===
+
+|   Threshold |   TN |   FP |   FN |   TP |   Precision |   Recall |     F1 |   Total Cost (INR) |
+|------------:|-----:|-----:|-----:|-----:|------------:|---------:|-------:|-------------------:|
+|         0.2 |  659 |   56 |   47 |   38 |      0.4043 |   0.4471 | 0.4246 |               6480 |
+|         0.3 |  703 |   12 |   61 |   24 |      0.6667 |   0.2824 | 0.3967 |               7500 |
+|         0.4 |  714 |    1 |   65 |   20 |      0.9524 |   0.2353 | 0.3774 |               7815 |
+|         0.5 |  715 |    0 |   70 |   15 |      1      |   0.1765 | 0.3    |               8400 |
+
+Cheapest Threshold: 0.2 (Total Test Cost = INR 6,480)
+
