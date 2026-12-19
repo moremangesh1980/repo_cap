@@ -3,7 +3,10 @@ import json
 import re
 import sys
 from pathlib import Path
+from typing import Any, Callable
 
+ORDER_ID_PATTERN = re.compile(r"\bORD\d{6}\b")
+CANDIDATE_ID_PATTERN = re.compile(r"\bORD[A-Za-z0-9_-]*\b", re.IGNORECASE)
 REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
@@ -354,6 +357,130 @@ def main() -> None:
         print("Trace:")
         print(json.dumps(result["trace"], indent=2, default=str))
 
+def _is_not_found(result: Any) -> bool:
+    if result is None:
+        return True
+    if isinstance(result, dict):
+        if result.get("found") is False or result.get("ok") is False:
+            return True
+        error_text = str(result.get("error", "")).lower()
+        return "not found" in error_text
+    return False
+
+
+def handle_order_query(
+    message: str | None,
+    get_order_details: Callable[[str], dict[str, Any]],
+    ) -> dict[str, Any]:
+    tool_calls: list[dict[str, Any]] = []
+
+    if message is None or not message.strip():
+        return {
+            "status": "refused",
+            "reason": "empty_or_whitespace",
+            "tool_calls": tool_calls,
+            "tool_result": None,
+            "response": (
+                "I'm sorry, I didn't receive a message to check. "
+                "Please share a valid order ID (for example, ORD123456) and I'll be happy to help."
+            ),
+        }
+
+    text = message.strip()
+    valid_ids = ORDER_ID_PATTERN.findall(text)
+    if not valid_ids:
+        candidate_ids = CANDIDATE_ID_PATTERN.findall(text)
+        bad_id = candidate_ids[0] if candidate_ids else text
+        return {
+            "status": "refused",
+            "reason": "malformed_order_id",
+            "tool_calls": tool_calls,
+            "tool_result": None,
+            "response": (
+                f"I'm sorry, I can't look up '{bad_id}' because it isn't a valid order ID format. "
+                "Please provide an order ID starting with 'ORD' followed by 6 digits (for example, ORD123456)."
+            ),
+        }
+
+    order_id = valid_ids[0]
+    tool_calls.append({"name": "get_order_details", "args": {"order_id": order_id}})
+    result = get_order_details(order_id)
+
+    if _is_not_found(result):
+        return {
+            "status": "refused",
+            "reason": "order_not_found",
+            "tool_calls": tool_calls,
+            "tool_result": result,
+            "response": (
+                f"I'm sorry, I couldn't find an order matching {order_id}. "
+                "Please double-check the order ID and let me know if you'd like me to check another one."
+            ),
+        }
+
+    return {
+        "status": "ok",
+        "reason": None,
+        "tool_calls": tool_calls,
+        "tool_result": result,
+        "response": result,
+    }
 
 if __name__ == "__main__":
-    main()
+    # main()
+
+    import json
+    from pathlib import Path
+
+    test_cases = [
+        ("Malformed order ID", "Check status for ORD00026"),
+        ("Empty or whitespace-only", "   \t\n  "),
+        ("Well-formed ID not found", "Check status for ORD999999"),
+    ]
+
+    results = [
+        {"case": label, "input": prompt, **handle_order_query(prompt, get_order_details)}
+        for label, prompt in test_cases
+    ]
+
+    assert results[0]["status"] == "refused" and len(results[0]["tool_calls"]) == 0
+    assert results[1]["status"] == "refused" and len(results[1]["tool_calls"]) == 0
+    
+    assert (
+    results[2]["status"] == "refused"
+    and len(results[2]["tool_calls"]) == 1
+    and results[2]["tool_calls"][0]["name"] == "get_order_details"
+    and results[2]["tool_calls"][0]["args"] == {"order_id": "ORD999999"}
+    ), f"Unexpected Case 3 output: {results[2]!r}"
+
+
+    lines = [
+        "# Order Refusal Execution Report",
+        "",
+        "| Case | Input | Tool Call Count | Tools Called | Status |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for r in results:
+        called = ", ".join(c["name"] for c in r["tool_calls"]) or "none"
+        lines.append(
+            f"| {r['case']} | `{r['input']}` | {len(r['tool_calls'])} | `{called}` | `{r['status']}` |"
+        )
+
+    lines.append("")
+    for idx, r in enumerate(results, start=1):
+        lines.extend(
+            [
+                f"## Case {idx}: {r['case']}",
+                f"- **Input:** `{r['input']}`",
+                f"- **Reason:** `{r['reason']}`",
+                f"- **Tool calls (`{len(r['tool_calls'])}`):** `{json.dumps(r['tool_calls'])}`",
+                f"- **Tool result:** `{json.dumps(r['tool_result'])}`",
+                f"- **Response:** {r['response']}",
+                "",
+            ]
+        )
+
+    report_path = Path("docs/report.md")
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    report_path.write_text("\n".join(lines), encoding="utf-8")
+
