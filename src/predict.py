@@ -2,7 +2,7 @@ from pathlib import Path
 import joblib
 import pandas as pd
 import numpy as np
-from features import build_features
+from src.features import build_features
 from pathlib import Path
 from typing import Any, Dict, Union
 

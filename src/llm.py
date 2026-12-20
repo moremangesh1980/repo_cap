@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from rag import (
+from src.rag import (
     DEFAULT_REPORT_PATH,
     DEFAULT_STORE_PATH,
     EMBEDDING_MODEL_NAME,

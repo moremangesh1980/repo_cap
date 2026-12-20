@@ -89,7 +89,7 @@ class Memory:
                 }
             )
 
-    def recall(self, query: str, k: int = 2) -> list[dict[str, Any]]:
+    def recall(self, query: str = '', k: int = 2) -> list[dict[str, Any]]:
         if not self.vector_memory or k <= 0:
             return []
         query_vec = self._embed(query or "")
