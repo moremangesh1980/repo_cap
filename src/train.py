@@ -718,11 +718,11 @@ if __name__ == "__main__":
     #  blindly predicts "no refund" for every order achieves nearly 90% accuracy
     # while failing to detect a single actual refund request (0% recall). 
     X_train, X_test, y_train, y_test = load_and_split_data()
-    # evaluate_baseline_and_logreg(X_train, X_test, y_train, y_test)
-    # compare_models(X_train, X_test, y_train, y_test)
+    evaluate_baseline_and_logreg(X_train, X_test, y_train, y_test)
+    compare_models(X_train, X_test, y_train, y_test)
     results_df, champion_name, champion_estimator = tune_and_select_champion(X_train, X_test, y_train, y_test)
     cost_df, best_threshold = evaluate_threshold_costs(champion_estimator,X_test,y_test)
-    # process_l2_l1_Regression()
+    process_l2_l1_Regression()
     RISK_THRESHOLD = best_threshold
     fairness_check()
 

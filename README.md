@@ -1,5 +1,56 @@
 # repo_cap
-Project Work
+
+**GitHub Repository:** https://github.com/moremangesh1980/repo_cap
+
+## Overview
+End-to-end ML, NLP, RAG, and Agentic AI capstone project for refund-risk scoring (`Tuned XGBoost`), support ticket triage (`all-MiniLM-L6-v2` + PyTorch MLP), and policy-grounded customer care drafting (`P01`–`P12`) served via FastAPI (`app.py`).
+
+## Repository Layout
+```text
+repo_cap/
+├── app.py                   # FastAPI service (/predict-risk, /triage, /ask)
+├── ProjectCapstone.ipynb    # End-to-end capstone notebook
+├── requirements.txt         # Pinned Python dependencies
+├── README.md                # Project documentation, results, model card & governance
+├── data/
+│   ├── raw/                 # Synthetic orders, tickets, and policies.md (P01–P12)
+│   └── processed/           # Cleaned datasets, customer segments, and policy store
+├── docs/                    # Audit, text classification, and RAG evaluation reports
+├── models/                  # Trained model artifacts (.pkl, .pt) and model registry
+├── notebooks/               # Supporting notebooks
+├── prompts/                 # Agent prompt templates
+└── src/                     # Modular pipeline scripts (data, features, models, RAG, agent)
+```
+
+## Reproduction Commands
+
+Run the following commands in order from the repository root (`repo_cap/`):
+
+```bash
+# 1. Clone the repository and install pinned dependencies
+git clone https://github.com
+cd repo_cap
+pip install -r requirements.txt
+
+# 2. Generate synthetic datasets (orders, customers, tickets)
+python src/generate_data.py
+
+# 3. Run data cleaning, schema validation, and audit report
+python src/data.py
+
+# 4. Run feature engineering, customer segmentation, and refund-risk modeling (Part B)
+python src/features.py
+python src/train.py
+
+# 5. Train ticket classifier (Part C) and build RAG policy index (Part D)
+python src/train_text.py
+python src/rag.py
+
+# 6. Start the FastAPI server (Parts E & F)
+uvicorn app:app --host 0.0.0.0 --port 8000 --workers 1
+```
+
+---
 
 ## Results summary
 

@@ -89,7 +89,12 @@ Repository layout, Versions used
     ├── agent_report.md             # Part E
     └── api_log.md                  # Part F
 Versions:
-os
-numpy
-pandas
+matplotlib==3.10.0
+numpy==2.4.6
+pandas==2.2.3               
+pickleshare==0.7.5
+xgboost==3.4.1
+pydantic===2.14.4
+
+
 

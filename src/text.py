@@ -334,44 +334,44 @@ if __name__ == "__main__":
     df = pd.read_csv(raw_path)
     text_col = detect_text_column(df)
     tickets = df[text_col].fillna("").astype(str).tolist()
-    # corpus = [preprocess(text) for text in df[text_col].fillna("").astype(str)]
+    corpus = [preprocess(text) for text in df[text_col].fillna("").astype(str)]
 
-    # df["clean_tokens"] = df[text_col].apply(clean_text)
-    # df["processed_tokens"] = df[text_col].apply(preprocess)
+    df["clean_tokens"] = df[text_col].apply(clean_text)
+    df["processed_tokens"] = df[text_col].apply(preprocess)
 
-    # print(f"Loaded {len(df)} rows from {raw_path} (text column: '{text_col}')\n")
-    # for idx, row in df.head(5).iterrows():
-    #     print(f"Ticket {idx + 1}: {row[text_col]}")
-    #     print(f"  clean_text : {row['clean_tokens']}")
-    #     print(f"  preprocess : {row['processed_tokens']}\n")
+    print(f"Loaded {len(df)} rows from {raw_path} (text column: '{text_col}')\n")
+    for idx, row in df.head(5).iterrows():
+        print(f"Ticket {idx + 1}: {row[text_col]}")
+        print(f"  clean_text : {row['clean_tokens']}")
+        print(f"  preprocess : {row['processed_tokens']}\n")
 
-    # print("Corpus words where Lemmatization != Stemming:")
-    # for word, lemma, stem in find_diff_examples(tickets, limit=3):
-    #     print(f"  {word:16s} -> lemma: {lemma:16s} | stem: {stem}")
+    print("Corpus words where Lemmatization != Stemming:")
+    for word, lemma, stem in find_diff_examples(tickets, limit=3):
+        print(f"  {word:16s} -> lemma: {lemma:16s} | stem: {stem}")
 
-    # write_text_report(tickets)
-    # print("\nSaved docs/text_report.md")
-    # vocab, x_bow, x_tfidf = build_matrices(corpus)
+    write_text_report(tickets)
+    print("\nSaved docs/text_report.md")
+    vocab, x_bow, x_tfidf = build_matrices(corpus)
 
-    # print(f"Vocabulary size      : {len(vocab)}")
-    # print(f"BoW matrix shape     : {matrix_shape(x_bow)}")
-    # print(f"BoW zero cells       : {zero_cell_pct(x_bow):.2f}%")
-    # print(f"TF-IDF matrix shape  : {matrix_shape(x_tfidf)}")
-    # print(f"TF-IDF zero cells    : {zero_cell_pct(x_tfidf):.2f}%\n")
+    print(f"Vocabulary size      : {len(vocab)}")
+    print(f"BoW matrix shape     : {matrix_shape(x_bow)}")
+    print(f"BoW zero cells       : {zero_cell_pct(x_bow):.2f}%")
+    print(f"TF-IDF matrix shape  : {matrix_shape(x_tfidf)}")
+    print(f"TF-IDF zero cells    : {zero_cell_pct(x_tfidf):.2f}%\n")
 
-    # doc_index = next(
-    #     (i for i, doc in enumerate(corpus) if "refund" in doc),
-    #     next((i for i, doc in enumerate(corpus) if doc), 0),
-    # )
-    # target_term = "refund" if "refund" in corpus[doc_index] else corpus[doc_index][0]
-    # score = tfidf_manual(corpus, doc_index, target_term)
+    doc_index = next(
+        (i for i, doc in enumerate(corpus) if "refund" in doc),
+        next((i for i, doc in enumerate(corpus) if doc), 0),
+    )
+    target_term = "refund" if "refund" in corpus[doc_index] else corpus[doc_index][0]
+    score = tfidf_manual(corpus, doc_index, target_term)
 
-    # print(f"Selected ticket index: {doc_index}")
-    # print(f"Preprocessed tokens  : {corpus[doc_index]}")
-    # print(f"Manual TF-IDF('{target_term}'): {score:.6f}\n")
-    # print("Top 5 terms under tfidf_manual:")
-    # for rank, (term, val) in enumerate(top_k_manual_terms(corpus, doc_index, k=5), start=1):
-    #     print(f"  {rank}. {term}: {val:.6f}")
+    print(f"Selected ticket index: {doc_index}")
+    print(f"Preprocessed tokens  : {corpus[doc_index]}")
+    print(f"Manual TF-IDF('{target_term}'): {score:.6f}\n")
+    print("Top 5 terms under tfidf_manual:")
+    for rank, (term, val) in enumerate(top_k_manual_terms(corpus, doc_index, k=5), start=1):
+        print(f"  {rank}. {term}: {val:.6f}")
     for ticket in tickets:
         category, confidence = classify_ticket(ticket)
         print(f"{category:22s} ({confidence:.4f}) | {ticket}")
